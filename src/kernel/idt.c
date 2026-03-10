@@ -1,6 +1,8 @@
 #include "idt.h"
 #include "io.h"
 #include "serial.h"
+#include "syscall.h"
+#include "proc.h"
 #include <stdint.h>
 
 struct idt_entry {
@@ -15,13 +17,6 @@ struct idt_ptr {
     uint16_t limit;
     uint32_t base;
 } __attribute__((packed));
-
-typedef struct {
-    uint32_t ds;
-    uint32_t edi, esi, ebp, esp, ebx, edx, ecx, eax;
-    uint32_t int_no, err_code;
-    uint32_t eip, cs, eflags, useresp, ss;
-} registers_t;
 
 static struct idt_entry idt[256];
 static struct idt_ptr idtp;
@@ -38,6 +33,7 @@ extern void isr21(void); extern void isr22(void); extern void isr23(void);
 extern void isr24(void); extern void isr25(void); extern void isr26(void);
 extern void isr27(void); extern void isr28(void); extern void isr29(void);
 extern void isr30(void); extern void isr31(void);
+extern void isr128(void);
 
 /* IRQ stubs (src/boot/isr.asm) */
 extern void irq0(void);  extern void irq1(void);  extern void irq2(void);
@@ -137,6 +133,9 @@ void idt_init(void) {
     idt_set_entry(46, (uint32_t)irq14, 0x08, 0x8E);
     idt_set_entry(47, (uint32_t)irq15, 0x08, 0x8E);
 
+    /* Syscall gate: int 0x80, DPL=3 so user mode can invoke */
+    idt_set_entry(0x80, (uint32_t)isr128, 0x08, 0xEE);
+
     /* Load IDT */
     idtp.limit = sizeof(idt) - 1;
     idtp.base  = (uint32_t)&idt;
@@ -163,6 +162,11 @@ static const char *exception_names[] = {
 };
 
 void isr_handler(registers_t *regs) {
+    if (regs->int_no == 0x80) {
+        syscall_dispatch(regs);
+        return;
+    }
+
     serial_printf("\n!!! EXCEPTION %u: %s\n",
                   (unsigned)regs->int_no,
                   regs->int_no < 32 ? exception_names[regs->int_no] : "Unknown");
@@ -198,6 +202,8 @@ void irq_unmask(uint8_t irq) {
     }
 }
 
+static uint32_t sched_ticks;
+
 void irq_handler(registers_t *regs) {
     uint8_t irq = (uint8_t)(regs->int_no - 32);
 
@@ -209,4 +215,10 @@ void irq_handler(registers_t *regs) {
     if (regs->int_no >= 40)
         outb(0xA0, 0x20);
     outb(0x20, 0x20);
+
+    /* Preemptive scheduling: 10 ms time slices */
+    if (irq == 0 && ++sched_ticks >= 10) {
+        sched_ticks = 0;
+        proc_schedule();
+    }
 }

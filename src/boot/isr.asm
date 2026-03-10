@@ -65,6 +65,9 @@ ISR_ERR   29               ; VMM communication
 ISR_ERR   30               ; Security exception
 ISR_NOERR 31               ; Reserved
 
+; --- Syscall (int 0x80) ---
+ISR_NOERR 128
+
 ; --- Hardware IRQs (mapped to IDT 32-47) ---
 IRQ 0,  32                 ; PIT timer
 IRQ 1,  33                 ; Keyboard

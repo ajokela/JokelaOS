@@ -1,5 +1,7 @@
 #include "serial.h"
 #include "io.h"
+#include "idt.h"
+#include "keyboard.h"
 #include <stdarg.h>
 #include <stdint.h>
 
@@ -11,6 +13,22 @@ void serial_init(void) {
     outb(COM1 + 3, 0x03);    /* 8 bits, no parity, 1 stop */
     outb(COM1 + 2, 0xC7);    /* Enable FIFO, clear, 14-byte threshold */
     outb(COM1 + 4, 0x0B);    /* IRQs enabled, RTS/DSR set */
+}
+
+static void serial_rx_handler(void) {
+    while (inb(COM1 + 5) & 0x01) {
+        char c = (char)inb(COM1);
+        if (c == '\r')
+            c = '\n';
+        keyboard_inject(c);
+    }
+}
+
+void serial_input_init(void) {
+    /* Enable receive data available interrupt */
+    outb(COM1 + 1, 0x01);
+    irq_register(4, serial_rx_handler);
+    irq_unmask(4);
 }
 
 static int serial_tx_ready(void) {

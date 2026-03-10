@@ -2,7 +2,15 @@
 #include "gdt.h"
 #include "idt.h"
 #include "mem.h"
+#include "pmm.h"
+#include "paging.h"
+#include "proc.h"
 #include "timer.h"
+#include "keyboard.h"
+#include "loader.h"
+#include "ramfs.h"
+#include "shell.h"
+#include "user.h"
 #include "drivers/pci.h"
 #include "drivers/rtl8139.h"
 #include "net/net.h"
@@ -19,7 +27,7 @@ void kmain(uint32_t magic, uint32_t mbi_addr) {
     serial_puts("\n");
 
     gdt_init();
-    serial_puts("[ok] GDT loaded\n");
+    serial_puts("[ok] GDT loaded (ring 0 + ring 3 + TSS)\n");
 
     idt_init();
     serial_puts("[ok] IDT loaded, PIC remapped\n");
@@ -42,8 +50,56 @@ void kmain(uint32_t magic, uint32_t mbi_addr) {
     rtl8139_init();
     serial_puts("\n");
 
+    /* RAM filesystem (uses bump allocator, must be before PMM) */
+    ramfs_init();
+    {
+        /* Position-independent user program: prints a char 10x then exits */
+        uint8_t prog1[] = {
+            0xE8,0x00,0x00,0x00,0x00,  /* call next */
+            0x5D,                       /* pop ebp */
+            0xBE,10,0x00,0x00,0x00,    /* mov esi, 10 */
+            0x8D,0x4D,51,              /* lea ecx, [ebp+51] */
+            0xB8,0x01,0x00,0x00,0x00,  /* mov eax, 1 (SYS_WRITE) */
+            0xBB,0x01,0x00,0x00,0x00,  /* mov ebx, 1 (fd) */
+            0xBA,0x01,0x00,0x00,0x00,  /* mov edx, 1 (len) */
+            0xCD,0x80,                 /* int 0x80 */
+            0xB9,0x00,0x00,0x30,0x00,  /* mov ecx, 0x300000 */
+            0x49,                       /* dec ecx */
+            0x75,0xFD,                 /* jnz -3 */
+            0x4E,                       /* dec esi */
+            0x75,0xE1,                 /* jnz .loop */
+            0xB8,0x00,0x00,0x00,0x00,  /* mov eax, 0 (SYS_EXIT) */
+            0xBB,0x00,0x00,0x00,0x00,  /* mov ebx, 0 */
+            0xCD,0x80,                 /* int 0x80 */
+            0xEB,0xFE,                 /* jmp $ */
+            '1',                       /* char data */
+        };
+
+        uint8_t prog2[sizeof(prog1)];
+        memcpy(prog2, prog1, sizeof(prog1));
+        prog2[sizeof(prog2) - 1] = '2';
+
+        ramfs_create("print1", prog1, sizeof(prog1));
+        ramfs_create("print2", prog2, sizeof(prog2));
+    }
+    serial_printf("[ok] ramfs: %u files\n", 2u);
+
+    /* User accounts */
+    user_init();
+    user_add("root", "root");
+    user_add("guest", "guest");
+    serial_puts("[ok] Users: root, guest\n");
+
+    /* PMM + paging after all bump allocations are done */
+    pmm_init(mbi_addr);
+    paging_init();
+
     timer_init();
     serial_puts("[ok] PIT timer @ 1000 Hz\n");
+
+    keyboard_init();
+    serial_input_init();
+    serial_puts("[ok] Keyboard + serial input ready\n");
 
     net_init();
 
@@ -65,7 +121,8 @@ void kmain(uint32_t magic, uint32_t mbi_addr) {
         timer_wait(1000);
     }
 
-    serial_puts("\nDone. Halting.\n");
-    for (;;)
-        asm volatile("hlt");
+    proc_init();
+
+    /* Shell replaces the idle loop — runs as PID 0 */
+    shell_run();
 }

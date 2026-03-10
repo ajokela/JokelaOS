@@ -31,6 +31,10 @@ uint32_t mem_used(void) {
     return heap_ptr - heap_start;
 }
 
+uint32_t mem_heap_end(void) {
+    return heap_ptr;
+}
+
 void *memcpy(void *dest, const void *src, size_t n) {
     uint8_t *d = dest;
     const uint8_t *s = src;
