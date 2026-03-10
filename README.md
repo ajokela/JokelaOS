@@ -1,6 +1,6 @@
 # JokelaOS
 
-A bare-metal x86 kernel written from scratch. No forks, no libc, no shortcuts.
+A bare-metal x86 kernel written from scratch. No forks, no libc.
 
 Pure C and NASM assembly targeting i686 (32-bit x86), running under QEMU. Every line — from the Multiboot header to the network stack — is original. ~2,800 lines of source across 43 files.
 
